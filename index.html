@@ -413,7 +413,7 @@ h1{
  height:100%;
  object-fit:cover;
  display:block;
- transition:opacity .2s ease;
+ transition:opacity .15s ease;
 }
 
 .book-caption{
@@ -460,13 +460,13 @@ h1{
 .flip-sheet.forward{
  right:0;
  transform-origin:left center;
- animation:pageTurnForward .72s cubic-bezier(.22,.78,.22,1) forwards;
+ animation:pageTurnForward .6s cubic-bezier(.22,.78,.22,1) forwards;
 }
 
 .flip-sheet.backward{
  left:0;
  transform-origin:right center;
- animation:pageTurnBackward .72s cubic-bezier(.22,.78,.22,1) forwards;
+ animation:pageTurnBackward .6s cubic-bezier(.22,.78,.22,1) forwards;
 }
 
 .flip-face{
@@ -764,9 +764,11 @@ h1{
 <script>
 let isSwitching = false;
 let bookPages = [];
-let currentPage = 0; // exact count === bookPages.length
+let currentPage = 0;
 let isFlipping = false;
 let touchStartX = 0;
+const decodedCache = new Map();
+const loadedUrlSet = new Set();
 
 function getConfig(){
  return window.CONFIG || (typeof CONFIG !== "undefined" ? CONFIG : {});
@@ -974,11 +976,12 @@ ${name}, নিজের যত্ন নিও, ভালো থেকো, হ�
 তোমার জন্য রইল এক আকাশভরা ভালোবাসা, মায়া এবং অফুরন্ত শুভকামনা।`;
 
  wishBox.style.display = "block";
+ preloadAllBookImages();
  goToScreen(4);
  requestAnimationFrame(()=>celebrate());
 }
 
-// EXACT-COUNT BOOK LOGIC (matches CONFIG.memories.length 1:1)
+// EXACT-COUNT BOOK LOGIC + IMMEDIATE BACKGROUND PRELOAD
 function buildSafePath(base, fileName){
  const cleanBase = (base || "./Ss/Ss/87/Ss/Dh/Dh/67/Yie/38+/387/288/").replace(/\/+$/, "");
  const cleanFile = String(fileName || "").trim().replace(/^\/+/, "");
@@ -1010,17 +1013,61 @@ function loadBookPages(){
  }else{
   bookPages = [{ src: "./surprise.jpg", raw: "surprise.jpg", caption: "শুরুর সারপ্রাইজ ❤️" }];
  }
+}
 
- bookPages.forEach(p => {
-  const pre = new Image();
-  pre.src = p.src;
+function preloadSingleImage(url){
+ if(!url || decodedCache.has(url)) return decodedCache.get(url);
+
+ const img = new Image();
+ img.decoding = "async";
+ img.loading = "eager";
+
+ const promise = new Promise((resolve)=>{
+  img.onload = ()=>{
+   loadedUrlSet.add(url);
+   if(img.decode){
+    img.decode().then(()=>resolve(true)).catch(()=>resolve(true));
+   }else{
+    resolve(true);
+   }
+  };
+  img.onerror = ()=>resolve(false);
  });
+
+ img.src = url;
+ decodedCache.set(url, promise);
+ return promise;
+}
+
+function preloadAllBookImages(){
+ if(!bookPages.length) loadBookPages();
+ // প্রথম ৩টা ছবি একসাথে উচ্চ অগ্রাধিকারে, বাকিগুলো ধাপে ধাপে ব্যাকগ্রাউন্ডে
+ const firstBatch = bookPages.slice(0, 3);
+ firstBatch.forEach(p=>preloadSingleImage(p.src));
+
+ const rest = bookPages.slice(3);
+ let i = 0;
+ function pump(){
+  if(i >= rest.length) return;
+  const item = rest[i++];
+  preloadSingleImage(item.src).finally(()=>{
+   if("requestIdleCallback" in window){
+    requestIdleCallback(pump, { timeout: 600 });
+   }else{
+    setTimeout(pump, 120);
+   }
+  });
+ }
+ setTimeout(pump, 200);
 }
 
 function setImgWithFallback(imgEl, item, label){
  imgEl.dataset.fallbackDone = "0";
- imgEl.onload = () => { imgEl.style.opacity = "1"; };
- imgEl.onerror = () => {
+ imgEl.decoding = "async";
+ imgEl.style.opacity = loadedUrlSet.has(item.src) ? "1" : "0.55";
+
+ imgEl.onload = ()=>{ imgEl.style.opacity = "1"; };
+ imgEl.onerror = ()=>{
   console.warn("Book image failed:", label, item.src);
   if(imgEl.dataset.fallbackDone === "0"){
    imgEl.dataset.fallbackDone = "1";
@@ -1031,7 +1078,12 @@ function setImgWithFallback(imgEl, item, label){
   }
   imgEl.style.opacity = "0.35";
  };
+
  imgEl.src = item.src;
+ if(imgEl.complete && imgEl.naturalWidth > 0){
+  loadedUrlSet.add(item.src);
+  imgEl.style.opacity = "1";
+ }
 }
 
 function paintLeaf(side, item, pageNum){
@@ -1064,6 +1116,10 @@ function renderBookPages(){
  paintLeaf("right", currItem, currentPage + 1);
 
  document.getElementById("bookCounter").textContent = `${currentPage + 1} / ${total}`;
+
+ // পাশের পাতাগুলো আগে থেকে ক্যাশে নিশ্চিত করুন
+ const nextItem = bookPages[(currentPage + 1) % total];
+ if(nextItem) preloadSingleImage(nextItem.src);
 }
 
 function animatePageTurn(direction, nextIdx){
@@ -1102,11 +1158,12 @@ function animatePageTurn(direction, nextIdx){
   sheet.style.display = "none";
   sheet.className = "flip-sheet";
   isFlipping = false;
- }, 720);
+ }, 600);
 }
 
 function openBookModal(){
- loadBookPages();
+ if(!bookPages.length) loadBookPages();
+ preloadAllBookImages();
  currentPage = 0;
  renderBookPages();
  const modal = document.getElementById("bookModal");
@@ -1150,6 +1207,11 @@ if(bookViewport){
   }
  }, { passive:true });
 }
+
+// পেজ অন করার সাথে সাথেই ছবিগুলো লোড শুরু
+loadBookPages();
+window.addEventListener("DOMContentLoaded", ()=>preloadAllBookImages());
+window.addEventListener("load", ()=>preloadAllBookImages());
 
 // SHARE WISH
 async function shareWish(){

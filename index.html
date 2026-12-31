@@ -413,6 +413,7 @@ h1{
  height:100%;
  object-fit:cover;
  display:block;
+ transition:opacity .2s ease;
 }
 
 .book-caption{
@@ -644,7 +645,7 @@ h1{
 🎵 মিউজিক চালু
 </button>
 
-<audio id="backgroundMusic" loop preload="auto">
+<audio id="backgroundMusic" autoplay loop preload="auto">
  <source src="./newyear.mp3" type="audio/mpeg">
 </audio>
 
@@ -800,29 +801,72 @@ for(let i=0;i<65;i++){
 }
 starContainer.appendChild(starFrag);
 
-// MUSIC
+// MUSIC (AUTO-ON + TOGGLE OFF/ON)
 const music = document.getElementById("backgroundMusic");
 const musicBtn = document.getElementById("musicBtn");
+let userMutedMusic = false;
+let unlockListenersAttached = false;
 
-async function startMusic(){
- if(!music.paused) return;
- try{
-  await music.play();
-  musicBtn.textContent = "🎵 মিউজিক বন্ধ";
- }catch(_){}
+function syncMusicButton(){
+ musicBtn.textContent = music.paused ? "🎵 মিউজিক চালু" : "🔇 মিউজিক বন্ধ";
 }
 
-musicBtn.addEventListener("click", async()=>{
+function removeUnlockListeners(){
+ if(!unlockListenersAttached) return;
+ unlockListenersAttached = false;
+ document.removeEventListener("pointerdown", unlockMusicOnInteraction, true);
+ document.removeEventListener("touchstart", unlockMusicOnInteraction, true);
+ document.removeEventListener("keydown", unlockMusicOnInteraction, true);
+}
+
+async function startMusic(force = false){
+ if(userMutedMusic && !force) return;
+ if(force) userMutedMusic = false;
+
+ music.muted = false;
+ try{
+  await music.play();
+  removeUnlockListeners();
+  syncMusicButton();
+ }catch(_){
+  syncMusicButton();
+ }
+}
+
+function unlockMusicOnInteraction(){
+ if(userMutedMusic) return;
+ startMusic(false);
+}
+
+function attachUnlockListeners(){
+ if(unlockListenersAttached) return;
+ unlockListenersAttached = true;
+ document.addEventListener("pointerdown", unlockMusicOnInteraction, { capture:true, passive:true });
+ document.addEventListener("touchstart", unlockMusicOnInteraction, { capture:true, passive:true });
+ document.addEventListener("keydown", unlockMusicOnInteraction, { capture:true });
+}
+
+music.addEventListener("play", syncMusicButton);
+music.addEventListener("pause", syncMusicButton);
+
+musicBtn.addEventListener("click", async(e)=>{
+ e.stopPropagation();
  if(music.paused){
-  await startMusic();
+  await startMusic(true);
   if(music.paused){
-   alert("মিউজিক চালু হচ্ছে না। newyear.mp3 একই ফোল্ডারে আছে কি না এবং ব্রাউজারে ওপেন হয়েছে কি না দেখুন।");
+   alert("মিউজিক চালু হচ্ছে না। newyear.mp3 ফাইলটি একই ফোল্ডারে আছে কি না এবং ব্রাউজারে ওপেন হয়েছে কি না দেখুন।");
   }
  }else{
+  userMutedMusic = true;
   music.pause();
-  musicBtn.textContent = "🎵 মিউজিক চালু";
+  syncMusicButton();
  }
 });
+
+attachUnlockListeners();
+window.addEventListener("DOMContentLoaded", ()=>startMusic(false));
+window.addEventListener("load", ()=>startMusic(false));
+startMusic(false);
 
 // SCREEN NAVIGATION
 function goToScreen(number){
@@ -839,8 +883,8 @@ function goToScreen(number){
  });
 }
 
-function openSurprise(){ startMusic(); goToScreen(2); }
-function acceptSurprise(){ startMusic(); goToScreen(3); requestAnimationFrame(()=>celebrate()); }
+function openSurprise(){ startMusic(false); goToScreen(2); }
+function acceptSurprise(){ startMusic(false); goToScreen(3); requestAnimationFrame(()=>celebrate()); }
 
 // NO BUTTON ESCAPE
 const noBtn = document.getElementById("noBtn");
@@ -935,31 +979,59 @@ ${name}, নিজের যত্ন নিও, ভালো থেকো, হ�
 }
 
 // EXACT-COUNT BOOK LOGIC (matches CONFIG.memories.length 1:1)
-function resolveMemorySrc(rawSrc, base){
- const cleaned = (rawSrc || "./surprise.jpg").trim();
- if(/^(https?:\/\/|\.{1,2}\/|\/|data:)/i.test(cleaned)){
-  return encodeURI(cleaned);
+function buildSafePath(base, fileName){
+ const cleanBase = (base || "./Ss/Ss/87/Ss/Dh/Dh/67/Yie/38+/387/288/").replace(/\/+$/, "");
+ const cleanFile = String(fileName || "").trim().replace(/^\/+/, "");
+
+ if(/^(https?:\/\/|data:)/i.test(cleanFile)) return cleanFile;
+ if(cleanFile.startsWith("./") || cleanFile.startsWith("../")){
+  return cleanFile.split("/").map(seg => (seg === "." || seg === "..") ? seg : encodeURIComponent(seg)).join("/");
  }
- return encodeURI(base + cleaned.replace(/^\/+/, ""));
+
+ const combined = `${cleanBase}/${cleanFile}`;
+ return combined.split("/").map(seg => (seg === "." || seg === "..") ? seg : encodeURIComponent(seg)).join("/");
 }
 
 function loadBookPages(){
  const cfg = getConfig();
  const base = (cfg && typeof cfg.photoBase === "string")
-  ? cfg.photoBase.replace(/\/?$/, "/")
+  ? cfg.photoBase
   : "./Ss/Ss/87/Ss/Dh/Dh/67/Yie/38+/387/288/";
 
  if(cfg && Array.isArray(cfg.memories) && cfg.memories.length > 0){
   bookPages = cfg.memories.map((item, idx)=>{
    const rawSrc = typeof item === "string" ? item : item.src;
    return {
-    src: resolveMemorySrc(rawSrc, base),
+    src: buildSafePath(base, rawSrc),
+    raw: rawSrc,
     caption: (typeof item === "object" && item.caption) ? item.caption : `স্মৃতি #${idx + 1} ❤️`
    };
   });
  }else{
-  bookPages = [{ src: "./surprise.jpg", caption: "শুরুর সারপ্রাইজ ❤️" }];
+  bookPages = [{ src: "./surprise.jpg", raw: "surprise.jpg", caption: "শুরুর সারপ্রাইজ ❤️" }];
  }
+
+ bookPages.forEach(p => {
+  const pre = new Image();
+  pre.src = p.src;
+ });
+}
+
+function setImgWithFallback(imgEl, item, label){
+ imgEl.dataset.fallbackDone = "0";
+ imgEl.onload = () => { imgEl.style.opacity = "1"; };
+ imgEl.onerror = () => {
+  console.warn("Book image failed:", label, item.src);
+  if(imgEl.dataset.fallbackDone === "0"){
+   imgEl.dataset.fallbackDone = "1";
+   if(item.raw && item.raw !== item.src){
+    imgEl.src = item.raw;
+    return;
+   }
+  }
+  imgEl.style.opacity = "0.35";
+ };
+ imgEl.src = item.src;
 }
 
 function paintLeaf(side, item, pageNum){
@@ -978,8 +1050,7 @@ function paintLeaf(side, item, pageNum){
 
  leaf.classList.remove("empty-leaf");
  img.style.display = "block";
- img.onerror = ()=>{ img.src = "./surprise.jpg"; };
- img.src = item.src;
+ setImgWithFallback(img, item, side);
  cap.textContent = item.caption;
  tag.textContent = `পাতা ${pageNum}`;
 }
@@ -1003,24 +1074,21 @@ function animatePageTurn(direction, nextIdx){
  const sheet = document.getElementById("flipSheet");
  const frontImg = document.getElementById("flipFrontImg");
  const backImg = document.getElementById("flipBackImg");
- frontImg.onerror = ()=>{ frontImg.src = "./surprise.jpg"; };
- backImg.onerror = ()=>{ backImg.src = "./surprise.jpg"; };
 
  const currItem = bookPages[currentPage];
  const nextItem = bookPages[nextIdx];
+
+ setImgWithFallback(frontImg, currItem, "flip-front");
+ setImgWithFallback(backImg, nextItem, "flip-back");
 
  sheet.className = "flip-sheet";
  void sheet.offsetWidth;
 
  if(direction === "forward"){
-  frontImg.src = currItem.src;
-  backImg.src = nextItem.src;
   paintLeaf("left", currItem, currentPage + 1);
   paintLeaf("right", nextItem, nextIdx + 1);
   sheet.classList.add("forward");
  }else{
-  frontImg.src = currItem.src;
-  backImg.src = nextItem.src;
   paintLeaf("left", nextItem, nextIdx + 1);
   paintLeaf("right", currItem, currentPage + 1);
   sheet.classList.add("backward");
